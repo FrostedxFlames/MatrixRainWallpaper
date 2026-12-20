@@ -1,8 +1,14 @@
-# Matrix Rain Live Wallpaper & Screensaver (v1.1)
+# Matrix Rain Live Wallpaper & Screensaver (v1.2)
 
 A free, open-source (MIT) native **C++17 / Direct3D 11** live desktop wallpaper **and Windows screensaver** for **Windows 10 & Windows 11 (x64)**, inspired by the 1999 *Matrix* opening sequence and the classic **ZMatrix** screensaver.
 
 ![Original 1999 Mode](screenshots/showcase_original_1999.png)
+
+## What's New in v1.2
+
+- **Per-monitor DPI scaling for the Settings window:** on high-DPI displays (for example 4K at 200% scaling) the Settings window, all of its controls, and its fonts now scale with the DPI of the monitor it is on, instead of appearing tiny. The window re-scales when moved to a monitor with different scaling.
+- **Fits every screen:** if the scaled Settings window is taller than the monitor's work area (for example a 1080p laptop at 150% scaling, or 4K at 200% scaling), the window is limited to the work area and shows a vertical scrollbar, so every control, including the buttons at the bottom, stays reachable with the mouse wheel or the scrollbar.
+- The live wallpaper and the screensaver still render at native physical pixels (Per-Monitor V2 DPI awareness).
 
 ## What's New in v1.1
 
@@ -33,23 +39,23 @@ A free, open-source (MIT) native **C++17 / Direct3D 11** live desktop wallpaper 
 
 ## Download
 
-- **GitHub Releases:** See the [Releases](../../releases) tab for `MatrixRainWallpaper-v1.1-win64.zip` and `SHA256SUMS.txt`.
+- **GitHub Releases:** See the [Releases](../../releases) tab for `MatrixRainWallpaper-v1.2-win64.zip` and `SHA256SUMS.txt`.
 - **itch.io:** [dlsoftware-matrix.itch.io/matrix-rain-live-wallpaper-1999-movie-accurate](https://dlsoftware-matrix.itch.io/matrix-rain-live-wallpaper-1999-movie-accurate)
 - **Archive.org Mirror:** [archive.org/details/matrix-rain-live-wallpaper-v1.0](https://archive.org/details/matrix-rain-live-wallpaper-v1.0)
 
-**SHA-256 (`MatrixRainWallpaper-v1.1-win64.zip`):**
+**SHA-256 (`MatrixRainWallpaper-v1.2-win64.zip`):**
 ```
-aa0cda611c5979de8d806d42c3a30319d5d3e64da49599eda11f1a63f9ca7563
+b3ff9b142cbe277247460f8c5291af3e669f81bf0577875882d3b070c1d2562d
 ```
 
-**SHA-256 (`MatrixRainWallpaper-v1.1-source.zip`):**
+**SHA-256 (`MatrixRainWallpaper-v1.2-source.zip`):**
 ```
-29ffe2f3ad53bd3ef9f2971982fde4e8317e884b609ba174af1a55e26fa67ee1
+a1454ad1be27f8e6347edade656e859ba8b21dc260303c5556eda78250d15ec5
 ```
 
 ## Usage: Live Wallpaper
 
-1. Extract `MatrixRainWallpaper-v1.1-win64.zip` anywhere and run `MatrixRainWallpaper.exe`.
+1. Extract `MatrixRainWallpaper-v1.2-win64.zip` anywhere and run `MatrixRainWallpaper.exe`.
 2. Right-click the green **Matrix Rain** tray icon (or run `MatrixRainWallpaper.exe --settings`) to open the Settings window.
 
 ## Usage: Screensaver

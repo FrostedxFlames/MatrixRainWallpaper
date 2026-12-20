@@ -7,6 +7,8 @@
 #include <dwmapi.h>
 #include <functional>
 #include <string>
+#include <vector>
+#include <algorithm>
 
 #include "settings.h"
 
@@ -116,18 +118,8 @@ public:
         darkCtrlBrush = CreateSolidBrush(RGB(28, 34, 39));
         swatchBrush = CreateSolidBrush(settings->customColor);
 
-        fontNormal = CreateFontW(-13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-            DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-        fontBold = CreateFontW(-13, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-            DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-        fontTitle = CreateFontW(-20, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
-            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-            DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-        fontDesc = CreateFontW(-11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
-            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
-            DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        dpi_ = QuerySystemDpi();
+        CreateFonts();
 
         trayIcon = CreateMatrixIcon();
 
@@ -194,6 +186,14 @@ public:
     void ShowSettingsWindow() {
         if (!settingsHwnd || !IsWindow(settingsHwnd)) {
             CreateSettingsWindow();
+        } else {
+            UINT dpi = QueryWindowDpi(settingsHwnd);
+            if (dpi != dpi_) {
+                dpi_ = dpi;
+                RebuildForDpi(nullptr);
+            } else {
+                LayoutWindow(nullptr);
+            }
         }
         SyncControlsFromSettings();
         ShowWindow(settingsHwnd, SW_SHOW);
@@ -238,6 +238,231 @@ public:
 private:
     HINSTANCE hInst_ = nullptr;
     bool syncing_ = false;
+
+    // ---- Per-monitor DPI scaling (v1.2) ----
+    // Layout coordinates are written in 96-DPI (100%) design pixels and converted
+    // to physical pixels for the monitor the Settings window is on.
+    UINT dpi_ = 96;
+    int scrollPos_ = 0;         // current vertical scroll offset (physical px)
+    int contentHeight_ = 0;     // scaled height of all content (physical px)
+    bool scrollActive_ = false; // true while the vertical scrollbar is shown
+    struct ChildLayout { HWND hwnd; RECT base; };
+    std::vector<ChildLayout> layout_;
+
+    static constexpr int kDesignClientW = 584;   // 600 px outer window at 96 DPI
+    static constexpr int kDesignClientH = 921;   // 960 px outer window at 96 DPI
+    static constexpr int kDesignContentH = 800;  // bottom of the Close button (783) + margin
+    static constexpr DWORD kSettingsStyle = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+    static constexpr DWORD kSettingsExStyle = WS_EX_APPWINDOW;
+
+    int S(int px) const { return MulDiv(px, (int)dpi_, 96); }
+
+    static UINT QuerySystemDpi() {
+        UINT d = GetDpiForSystem();
+        return d ? d : 96;
+    }
+
+    static UINT QueryWindowDpi(HWND h) {
+        UINT d = h ? GetDpiForWindow(h) : 0;
+        if (!d) d = GetDpiForSystem();
+        return d ? d : 96;
+    }
+
+    void CreateFonts() {
+        if (fontNormal) DeleteObject(fontNormal);
+        if (fontBold) DeleteObject(fontBold);
+        if (fontTitle) DeleteObject(fontTitle);
+        if (fontDesc) DeleteObject(fontDesc);
+        fontNormal = CreateFontW(-MulDiv(13, (int)dpi_, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+            DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        fontBold = CreateFontW(-MulDiv(13, (int)dpi_, 96), 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+            DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        fontTitle = CreateFontW(-MulDiv(20, (int)dpi_, 96), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+            DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        fontDesc = CreateFontW(-MulDiv(11, (int)dpi_, 96), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+            DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    }
+
+    // While the Settings window is scrollable, wheel input over child controls scrolls the window.
+    static LRESULT CALLBACK WheelForwardProc(HWND h, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+        if (msg == WM_MOUSEWHEEL && instance && instance->scrollActive_ && instance->settingsHwnd) {
+            return SendMessageW(instance->settingsHwnd, WM_MOUSEWHEEL, wp, lp);
+        }
+        if (msg == WM_NCDESTROY) RemoveWindowSubclass(h, WheelForwardProc, 1);
+        return DefSubclassProc(h, msg, wp, lp);
+    }
+
+    void CaptureLayout() {
+        layout_.clear();
+        for (HWND c = GetWindow(settingsHwnd, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT)) {
+            RECT r;
+            GetWindowRect(c, &r);
+            MapWindowPoints(nullptr, settingsHwnd, (POINT*)&r, 2);
+            OffsetRect(&r, 0, scrollPos_);
+            layout_.push_back({ c, r });
+            SetWindowSubclass(c, WheelForwardProc, 1, 0);
+        }
+    }
+
+    void DestroyControls() {
+        HWND c = GetWindow(settingsHwnd, GW_CHILD);
+        while (c) {
+            HWND next = GetWindow(c, GW_HWNDNEXT);
+            DestroyWindow(c);
+            c = next;
+        }
+        layout_.clear();
+        scrollPos_ = 0;
+    }
+
+    void ApplyChildPositions() {
+        HDWP dwp = BeginDeferWindowPos((int)layout_.size());
+        for (const auto& c : layout_) {
+            if (!dwp) break;
+            dwp = DeferWindowPos(dwp, c.hwnd, nullptr, c.base.left, c.base.top - scrollPos_, 0, 0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+        }
+        if (dwp) EndDeferWindowPos(dwp);
+        RedrawWindow(settingsHwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    }
+
+    void ScrollTo(int pos) {
+        RECT cr;
+        GetClientRect(settingsHwnd, &cr);
+        int page = cr.bottom - cr.top;
+        int maxPos = (std::max)(0, contentHeight_ - page);
+        if (!scrollActive_) maxPos = 0;
+        pos = (std::max)(0, (std::min)(pos, maxPos));
+        if (pos != scrollPos_) {
+            scrollPos_ = pos;
+            ApplyChildPositions();
+        }
+        SCROLLINFO si = { sizeof(si) };
+        si.fMask = SIF_RANGE | SIF_PAGE | SIF_POS;
+        si.nMin = 0;
+        si.nMax = (std::max)(contentHeight_, page) - 1;
+        si.nPage = (UINT)page;
+        si.nPos = scrollPos_;
+        SetScrollInfo(settingsHwnd, SB_VERT, &si, TRUE);
+    }
+
+    void OnVScroll(int code) {
+        SCROLLINFO si = { sizeof(si) };
+        si.fMask = SIF_ALL;
+        GetScrollInfo(settingsHwnd, SB_VERT, &si);
+        int line = S(40);
+        int pos = scrollPos_;
+        switch (code) {
+        case SB_LINEUP: pos -= line; break;
+        case SB_LINEDOWN: pos += line; break;
+        case SB_PAGEUP: pos -= (int)si.nPage; break;
+        case SB_PAGEDOWN: pos += (int)si.nPage; break;
+        case SB_THUMBTRACK: case SB_THUMBPOSITION: pos = si.nTrackPos; break;
+        case SB_TOP: pos = 0; break;
+        case SB_BOTTOM: pos = contentHeight_; break;
+        default: return;
+        }
+        ScrollTo(pos);
+    }
+
+    void OnMouseWheel(int delta) {
+        if (!scrollActive_) return;
+        UINT lines = 3;
+        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+        if (lines == 0) return;
+        int step = (lines == WHEEL_PAGESCROLL) ? S(300) : (int)lines * S(40);
+        ScrollTo(scrollPos_ - MulDiv(delta, step, WHEEL_DELTA));
+    }
+
+    // Sizes the Settings window for the current DPI and clamps it to the monitor work area.
+    // If the scaled content does not fit, a vertical scrollbar is enabled so every control stays reachable.
+    void LayoutWindow(const RECT* suggested) {
+        HMONITOR mon = MonitorFromWindow(settingsHwnd, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO mi = { sizeof(mi) };
+        GetMonitorInfoW(mon, &mi);
+        const RECT& work = mi.rcWork;
+        int workW = work.right - work.left;
+        int workH = work.bottom - work.top;
+
+        contentHeight_ = S(kDesignContentH);
+
+        RECT wr = { 0, 0, S(kDesignClientW), S(kDesignClientH) };
+        AdjustWindowRectExForDpi(&wr, kSettingsStyle, FALSE, kSettingsExStyle, dpi_);
+        int wantW = wr.right - wr.left;
+        int wantH = wr.bottom - wr.top;
+        int nonClientH = wantH - S(kDesignClientH);
+
+        bool needScroll = (wantH > workH) || (contentHeight_ + nonClientH > workH);
+        DWORD style = kSettingsStyle | (needScroll ? WS_VSCROLL : 0);
+
+        RECT wr2 = { 0, 0, S(kDesignClientW) + (needScroll ? GetSystemMetricsForDpi(SM_CXVSCROLL, dpi_) : 0), S(kDesignClientH) };
+        AdjustWindowRectExForDpi(&wr2, style, FALSE, kSettingsExStyle, dpi_);
+        int outerW = (std::min)((int)(wr2.right - wr2.left), workW);
+        int outerH = (std::min)(wantH, workH);
+
+        int x, y;
+        if (suggested) {
+            x = suggested->left;
+            y = suggested->top;
+        } else {
+            RECT cur;
+            GetWindowRect(settingsHwnd, &cur);
+            if (IsWindowVisible(settingsHwnd)) {
+                x = (cur.left + cur.right) / 2 - outerW / 2;
+                y = (cur.top + cur.bottom) / 2 - outerH / 2;
+            } else {
+                x = work.left + (workW - outerW) / 2;
+                y = work.top + (workH - outerH) / 2;
+            }
+        }
+        if (x + outerW > work.right) x = work.right - outerW;
+        if (y + outerH > work.bottom) y = work.bottom - outerH;
+        if (x < work.left) x = work.left;
+        if (y < work.top) y = work.top;
+
+        scrollActive_ = needScroll;
+        SetWindowLongPtrW(settingsHwnd, GWL_STYLE, (LONG_PTR)style);
+        SetWindowPos(settingsHwnd, nullptr, x, y, outerW, outerH,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        ShowScrollBar(settingsHwnd, SB_VERT, needScroll ? TRUE : FALSE);
+
+        // Re-check with the real client height (covers rounding / frame differences).
+        RECT cr;
+        GetClientRect(settingsHwnd, &cr);
+        if (!needScroll && contentHeight_ > cr.bottom - cr.top) {
+            needScroll = true;
+            scrollActive_ = true;
+            style |= WS_VSCROLL;
+            SetWindowLongPtrW(settingsHwnd, GWL_STYLE, (LONG_PTR)style);
+            int sbw = GetSystemMetricsForDpi(SM_CXVSCROLL, dpi_);
+            outerW = (std::min)(outerW + sbw, workW);
+            if (x + outerW > work.right) x = work.right - outerW;
+            SetWindowPos(settingsHwnd, nullptr, x, y, outerW, outerH,
+                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            ShowScrollBar(settingsHwnd, SB_VERT, TRUE);
+        }
+        if (!scrollActive_) scrollPos_ = 0;
+        ApplyChildPositions();
+        ScrollTo(scrollPos_);
+    }
+
+    // Rebuilds fonts + controls for the current dpi_ and re-lays out the window.
+    void RebuildForDpi(const RECT* suggested) {
+        SendMessageW(settingsHwnd, WM_SETREDRAW, FALSE, 0);
+        DestroyControls();
+        CreateFonts();
+        scrollPos_ = 0;
+        BuildControls();
+        CaptureLayout();
+        LayoutWindow(suggested);
+        SyncControlsFromSettings();
+        SendMessageW(settingsHwnd, WM_SETREDRAW, TRUE, 0);
+        RedrawWindow(settingsHwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_FRAME);
+    }
 
     static HICON CreateMatrixIcon() {
         const int sz = 32;
@@ -404,32 +629,35 @@ private:
         DestroyMenu(menu);
     }
 
-    void CreateSettingsWindow() {
-        int winW = 600, winH = 960;
-        int sx = (GetSystemMetrics(SM_CXSCREEN) - winW) / 2;
-        int sy = (GetSystemMetrics(SM_CYSCREEN) - winH) / 2;
-
+    void CreateSettingsWindowFrame() {
         settingsHwnd = CreateWindowExW(
-            WS_EX_APPWINDOW,
+            kSettingsExStyle,
             L"MatrixRainSettingsWnd",
-            L"Matrix Rain Live Wallpaper v1.1 — Settings",
-            WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-            sx, sy, winW, winH,
+            L"Matrix Rain Live Wallpaper v1.2 — Settings",
+            kSettingsStyle,
+            CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
             nullptr, nullptr, hInst_, nullptr);
+
+        dpi_ = QueryWindowDpi(settingsHwnd);
+        CreateFonts();
+        scrollPos_ = 0;
 
         BOOL dark = TRUE;
         DwmSetWindowAttribute(settingsHwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+    }
+
+    void BuildControls() {
 
         auto addLabel = [&](const wchar_t* text, int x, int y, int w, int h, int id = -1, HFONT f = nullptr) {
             HWND hw = CreateWindowExW(0, L"STATIC", text, WS_CHILD | WS_VISIBLE | SS_LEFT,
-                x, y, w, h, settingsHwnd, (HMENU)(INT_PTR)id, hInst_, nullptr);
+                S(x), S(y), S(w), S(h), settingsHwnd, (HMENU)(INT_PTR)id, hInst_, nullptr);
             SendMessageW(hw, WM_SETFONT, (WPARAM)(f ? f : fontNormal), TRUE);
             return hw;
         };
 
         auto addBtn = [&](const wchar_t* txt, int x, int by, int bw, int bh, int id, HFONT f = nullptr) {
             HWND b = CreateWindowExW(0, L"BUTTON", txt, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
-                x, by, bw, bh, settingsHwnd, (HMENU)(INT_PTR)id, hInst_, nullptr);
+                S(x), S(by), S(bw), S(bh), settingsHwnd, (HMENU)(INT_PTR)id, hInst_, nullptr);
             SendMessageW(b, WM_SETFONT, (WPARAM)(f ? f : fontNormal), TRUE);
             return b;
         };
@@ -437,10 +665,10 @@ private:
         auto addSlider = [&](int id, int valId, const wchar_t* label, const wchar_t* desc, int y, int minV, int maxV) {
             addLabel(label, 20, y + 2, 138, 19);
             HWND sl = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | WS_VISIBLE | TBS_HORZ | TBS_NOTICKS,
-                162, y, 326, 22, settingsHwnd, (HMENU)(INT_PTR)id, hInst_, nullptr);
+                S(162), S(y), S(326), S(22), settingsHwnd, (HMENU)(INT_PTR)id, hInst_, nullptr);
             SendMessageW(sl, TBM_SETRANGE, TRUE, MAKELPARAM(minV, maxV));
             HWND vl = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_RIGHT,
-                492, y + 2, 76, 19, settingsHwnd, (HMENU)(INT_PTR)valId, hInst_, nullptr);
+                S(492), S(y + 2), S(76), S(19), settingsHwnd, (HMENU)(INT_PTR)valId, hInst_, nullptr);
             SendMessageW(vl, WM_SETFONT, (WPARAM)fontBold, TRUE);
             addLabel(desc, 162, y + 23, 410, 15, 9100, fontDesc);
         };
@@ -478,8 +706,7 @@ private:
         y += 24;
         // Color Mode
         addLabel(L"Color Mode", 20, y + 3, 138, 19);
-        HWND cbMode = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-            162, y, 286, 160, settingsHwnd, (HMENU)(INT_PTR)IDC_COLOR_MODE, hInst_, nullptr);
+        HWND cbMode = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL, S(162), S(y), S(286), S(160), settingsHwnd, (HMENU)(INT_PTR)IDC_COLOR_MODE, hInst_, nullptr);
         SendMessageW(cbMode, WM_SETFONT, (WPARAM)fontNormal, TRUE);
         SendMessageW(cbMode, CB_ADDSTRING, 0, (LPARAM)L"Classic Movie Green");
         SendMessageW(cbMode, CB_ADDSTRING, 0, (LPARAM)L"Wallpaper Color Recreation");
@@ -487,16 +714,14 @@ private:
         SendMessageW(cbMode, CB_ADDSTRING, 0, (LPARAM)L"Custom Color");
 
         addBtn(L"Pick...", 454, y, 80, 24, IDC_CUSTOM_COLOR_BTN);
-        CreateWindowExW(WS_EX_CLIENTEDGE, L"STATIC", L"", WS_CHILD | WS_VISIBLE,
-            540, y + 1, 28, 22, settingsHwnd, (HMENU)(INT_PTR)IDC_COLOR_SWATCH, hInst_, nullptr);
+        CreateWindowExW(WS_EX_CLIENTEDGE, L"STATIC", L"", WS_CHILD | WS_VISIBLE, S(540), S(y + 1), S(28), S(22), settingsHwnd, (HMENU)(INT_PTR)IDC_COLOR_SWATCH, hInst_, nullptr);
         y += 26;
         addLabel(L"Choose classic green, live wallpaper-color painting, Vista blue, or any color", 162, y, 410, 15, 9100, fontDesc);
 
         y += 22;
         // Background Source
         addLabel(L"Background", 20, y + 3, 138, 19);
-        HWND cbBg = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-            162, y, 286, 140, settingsHwnd, (HMENU)(INT_PTR)IDC_BG_SOURCE, hInst_, nullptr);
+        HWND cbBg = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL, S(162), S(y), S(286), S(140), settingsHwnd, (HMENU)(INT_PTR)IDC_BG_SOURCE, hInst_, nullptr);
         SendMessageW(cbBg, WM_SETFONT, (WPARAM)fontNormal, TRUE);
         SendMessageW(cbBg, CB_ADDSTRING, 0, (LPARAM)L"None (Pure Black)");
         SendMessageW(cbBg, CB_ADDSTRING, 0, (LPARAM)L"Current Windows Wallpaper");
@@ -526,8 +751,7 @@ private:
 
         y += 46;
         addLabel(L"FPS Cap", 20, y + 3, 138, 19);
-        HWND cbFps = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-            162, y, 118, 160, settingsHwnd, (HMENU)(INT_PTR)IDC_FPS_CAP, hInst_, nullptr);
+        HWND cbFps = CreateWindowExW(0, L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL, S(162), S(y), S(118), S(160), settingsHwnd, (HMENU)(INT_PTR)IDC_FPS_CAP, hInst_, nullptr);
         SendMessageW(cbFps, WM_SETFONT, (WPARAM)fontNormal, TRUE);
         SendMessageW(cbFps, CB_ADDSTRING, 0, (LPARAM)L"30 FPS");
         SendMessageW(cbFps, CB_ADDSTRING, 0, (LPARAM)L"60 FPS");
@@ -537,15 +761,13 @@ private:
         addLabel(L"Frame rate limit (60 FPS is ideal; 120/144 for high-Hz)", 288, y + 5, 286, 15, 9100, fontDesc);
 
         y += 34;
-        HWND chkAuto = CreateWindowExW(0, L"BUTTON", L"Auto-pause when fullscreen app or game is running",
-            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 20, y, 420, 20, settingsHwnd, (HMENU)(INT_PTR)IDC_CHK_AUTOPAUSE, hInst_, nullptr);
+        HWND chkAuto = CreateWindowExW(0, L"BUTTON", L"Auto-pause when fullscreen app or game is running", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, S(20), S(y), S(420), S(20), settingsHwnd, (HMENU)(INT_PTR)IDC_CHK_AUTOPAUSE, hInst_, nullptr);
         SendMessageW(chkAuto, WM_SETFONT, (WPARAM)fontNormal, TRUE);
         y += 20;
         addLabel(L"Pauses rendering at 0% GPU/CPU during fullscreen games or videos", 40, y, 460, 15, 9100, fontDesc);
 
         y += 22;
-        HWND chkStart = CreateWindowExW(0, L"BUTTON", L"Run automatically at Windows startup",
-            WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 20, y, 360, 20, settingsHwnd, (HMENU)(INT_PTR)IDC_CHK_STARTUP, hInst_, nullptr);
+        HWND chkStart = CreateWindowExW(0, L"BUTTON", L"Run automatically at Windows startup", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, S(20), S(y), S(360), S(20), settingsHwnd, (HMENU)(INT_PTR)IDC_CHK_STARTUP, hInst_, nullptr);
         SendMessageW(chkStart, WM_SETFONT, (WPARAM)fontNormal, TRUE);
         y += 20;
         addLabel(L"Starts silently in the system tray when you sign in to Windows", 40, y, 460, 15, 9100, fontDesc);
@@ -554,6 +776,13 @@ private:
         addBtn(L"Reload Wallpaper", 20, y, 136, 28, IDC_BTN_RELOAD_WP);
         addBtn(L"Reset Original 1999", 164, y, 148, 28, IDC_BTN_RESET);
         addBtn(L"Close", 473, y, 95, 28, IDC_BTN_CLOSE, fontBold);
+    }
+
+    void CreateSettingsWindow() {
+        CreateSettingsWindowFrame();
+        BuildControls();
+        CaptureLayout();
+        LayoutWindow(nullptr);
     }
 
     void SyncControlsFromSettings() {
@@ -832,6 +1061,18 @@ private:
             }
             return 0;
         }
+        case WM_DPICHANGED: {
+            instance->dpi_ = LOWORD(wp) ? LOWORD(wp) : QueryWindowDpi(h);
+            instance->RebuildForDpi(reinterpret_cast<const RECT*>(lp));
+            return 0;
+        }
+        case WM_VSCROLL:
+            // Trackbars (sliders) are horizontal and send WM_HSCROLL; WM_VSCROLL comes from the window scrollbar.
+            if (lp == 0) instance->OnVScroll(LOWORD(wp));
+            return 0;
+        case WM_MOUSEWHEEL:
+            instance->OnMouseWheel(GET_WHEEL_DELTA_WPARAM(wp));
+            return 0;
         case WM_CLOSE:
             if (instance && instance->quitOnClose) DestroyWindow(h);
             else ShowWindow(h, SW_HIDE);

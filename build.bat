@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Matrix Rain Live Wallpaper v1.1 build script (MSVC x64, Visual Studio 2019/2022 + Windows SDK)
+rem Matrix Rain Live Wallpaper v1.2 build script (MSVC x64, Visual Studio 2019/2022 + Windows SDK)
 
 if not defined VSCMD_VER (
     set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
